@@ -1,5 +1,43 @@
 # 更新日志
 
+### 未发布
+
+新增 **KDE Plasma Wayland** 会话支持（其余 Wayland 会话仍不支持）：
+
+1. 新增 `lib/kwin.js`：截图走 `spectacle`；窗口列举 / 活动窗口 / 几何 / 激活 / 移动缩放经 D-Bus 加载一次性
+   KWin 脚本，结果从 `journalctl --user` 读回；几何统一换算成物理像素。窗口截图临时置顶（最小化的先还原）
+   以免截到遮挡窗口，截完还原。KWin 脚本改用 `Scripting.start()` 运行，绕开 KWin 脚本 id 复用导致的卡死。
+2. 新增 `lib/ydotool.js`：鼠标（闭环定位，±1 px）、点击、拖拽、滚轮、组合键（xdotool 风格键名 → Linux 键码）、
+   文本输入（ASCII 直接键入；非 ASCII 借 Klipper 剪贴板粘贴并还原）。
+3. `lib/x11.js` 各函数在 KDE Wayland 下分流到上述后端；`DSH_LINUX_FORCE_X11=1` 可强制走 X11。
+4. `linux_check_env` 按会话选择依赖清单（新增 `KDE_WAYLAND_DEPENDENCIES`），并实测 KWin 脚本、ydotoold、
+   `/dev/uinput`、Klipper；报告新增 `session` / `wayland` 字段。另加一条 info：DSH「完全权限」
+   （审批策略 never）会让需要审批的写操作被自动拒绝。
+5. 新增 `test/wayland.test.js`；`package.json` 的权限声明补充新增命令与路径。
+
+提速与「不抢鼠标」（X11 与 KDE Wayland 通用，均可在配置里关闭）：
+
+6. `screenshotMaxWidth`（默认 1600）：截图默认缩放；动作工具的 `space` 省略时，若最近一次截图被缩放或是局部截图，
+   默认按图上像素（`local`）换算。顺带修复：全屏截图带 `max_width` 时 `scale` 恒为 1（用的是缩放后宽度），
+   导致 `local` 坐标换算错误。
+7. `autoScreenshot`（默认开）：所有写操作完成后自动附带一张截图并记录为新观察，下一步无需再调 `linux_screenshot`。
+   观察门禁不变——新观察取自动作之后。
+8. `yieldToUser`（默认开）：KDE Wayland 下移动鼠标前若检测到用户正在动鼠标，等其停下（最多 10 秒，超时放弃本步），
+   闭环中误差反常变大时同样暂停；观察时记录焦点窗口，`linux_type` / `linux_key` 前焦点被切走则拒绝执行。
+9. `restorePointer`（默认开）：点击 / 拖拽 / 滚动后把光标放回原位；期间用户动过鼠标则不碰。
+
+无障碍树（AT-SPI）：
+
+10. KDE Wayland 下原生 Wayland 客户端报的是窗口内逻辑坐标（客户端不知道自己的全局位置），`runA11y` 统一按 KWin
+    客户区几何与缩放换算成屏幕物理坐标（客户端装饰的阴影边距对称扣除；XWayland 客户端不动）。此前
+    `linux_app_state` 的坐标与 `linux_browser_click` 的坐标回退在 Wayland 下全部错位。
+11. 新增写工具 `linux_app_action`：按 role + 名称对控件执行 AT-SPI 动作，不动鼠标、不抢焦点，窗口被遮挡也能操作。
+12. `linux_set_value` / `linux_app_action` 新增 `pid` / `window_title`；同名应用有多个进程时报错列出候选，不再默认取第一个。
+    修复 `setValue` 忽略 pid 的问题（原来总是写进第一个同名进程）。
+13. AT-SPI 默认动作不再退回到 `SetFocus` 之类的焦点动作（QtWebEngine 网页按钮只有这个），避免「执行成功但什么都没点」。
+14. 体检：认 `at-spi/bus_0` 这种新版 socket 名（原来只认 `bus`，误报总线不存在）；KDE Wayland 下检查
+    `org.a11y.Status.IsEnabled`，未开启时给出 `gsettings set org.gnome.desktop.interface toolkit-accessibility true`。
+
 ### v1.10.0  2026-11-07
 
 新增浏览器能力：全程走 **AT-SPI 无障碍树 + XTEST**，**不使用 CDP**；并顺带优化了四个既有工具。

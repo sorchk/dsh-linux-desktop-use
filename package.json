@@ -2,7 +2,7 @@
   "name": "dsh-linux-desktop-use",
   "version": "1.10.0",
   "type": "module",
-  "description": "Control a local Linux graphical desktop from DeepSeek Harness: screenshot, mouse, keyboard, scroll, window, application, display, accessibility-tree (AT-SPI) and browser tools. The browser tools drive a dedicated Chromium instance through the AT-SPI accessibility tree plus XTEST key injection, without using CDP (no --remote-debugging-port). Requires a native X11 session with XTEST and the xdotool/scrot/ffmpeg/wmctrl binaries; the accessibility-tree tools additionally need at-spi2-core, libatk-adaptor and python3-gi. WARNING: an AI agent operating a computer can cause irreversible damage (deleting files, overwriting documents, leaking credentials, unintended payments); run it inside a sandbox or isolated desktop, never on a machine holding real accounts and production data.",
+  "description": "Control a local Linux graphical desktop from DeepSeek Harness: screenshot, mouse, keyboard, scroll, window, application, display, accessibility-tree (AT-SPI) and browser tools. The browser tools drive a dedicated Chromium instance through the AT-SPI accessibility tree plus XTEST key injection, without using CDP (no --remote-debugging-port). Requires a native X11 session with XTEST and the xdotool/scrot/ffmpeg/wmctrl binaries, or a KDE Plasma Wayland session with spectacle/qdbus6/ydotool (ydotoold running); the accessibility-tree tools additionally need at-spi2-core, libatk-adaptor and python3-gi. WARNING: an AI agent operating a computer can cause irreversible damage (deleting files, overwriting documents, leaking credentials, unintended payments); run it inside a sandbox or isolated desktop, never on a machine holding real accounts and production data.",
   "scripts": {
     "test": "node --test \"test/*.test.js\""
   },
@@ -58,7 +58,7 @@
       ]
     },
     "permissions": {
-      "summary": "控制本机 Linux 图形桌面（原生 X11 + XTEST 会话，XFCE/GNOME/KDE 等任意 X11 桌面；Wayland 原生会话不适用）：截图、鼠标、键盘、滚动、窗口列举与激活、应用枚举/启动/聚焦、显示器枚举、窗口移动缩放、界面状态断言，以及可选的 AT-SPI 无障碍树读取与控件赋值。详情页与 linux_check_env 共享同一份依赖清单（辅助程序 + 系统包），缺失依赖可一键安装。截图经 ctx.attachments.saveImage 交给模型，输入经 xdotool XTEST 注入同一 X 会话，无障碍树经 python3 + gi/Atspi 子进程读取。全部为同用户本地调用，不访问网络。风险：AI Agent 拥有真实鼠标键盘控制权，误判可造成不可逆破坏（误删文件、覆盖文档、泄露凭据、误发消息或误支付），建议只在沙盒 / 隔离桌面中使用，并保持 approvalMode=all 逐次审批。一键安装会在本机以 root 权限安装系统软件包（仅限目录登记的包），请在受信任的环境中确认后再执行。",
+      "summary": "控制本机 Linux 图形桌面（原生 X11 + XTEST 会话，XFCE/GNOME/KDE 等任意 X11 桌面；另支持 KDE Plasma Wayland 会话：截图走 spectacle、窗口走 KWin 脚本、输入走 ydotool）：截图、鼠标、键盘、滚动、窗口列举与激活、应用枚举/启动/聚焦、显示器枚举、窗口移动缩放、界面状态断言，以及可选的 AT-SPI 无障碍树读取与控件赋值。详情页与 linux_check_env 共享同一份依赖清单（辅助程序 + 系统包），缺失依赖可一键安装。截图经 ctx.attachments.saveImage 交给模型，输入经 xdotool XTEST 注入同一 X 会话，无障碍树经 python3 + gi/Atspi 子进程读取。全部为同用户本地调用，不访问网络。风险：AI Agent 拥有真实鼠标键盘控制权，误判可造成不可逆破坏（误删文件、覆盖文档、泄露凭据、误发消息或误支付），建议只在沙盒 / 隔离桌面中使用，并保持 approvalMode=all 逐次审批。一键安装会在本机以 root 权限安装系统软件包（仅限目录登记的包），请在受信任的环境中确认后再执行。",
       "commands": [
         "xdotool getdisplaygeometry",
         "xdotool getmouselocation",
@@ -92,7 +92,13 @@
         "sudo -n -v（检测免密提权，绝不索取密码）",
         "sudo -n apt-get install -y <catalog-packages>（仅在详情页确认后执行缺失依赖安装）",
         "pkexec apt-get install -y <catalog-packages>（无免密 sudo 时的 polkit 提权回退）",
-        "apt-get update（安装报 Unable to locate package 时刷新一次包索引）"
+        "apt-get update（安装报 Unable to locate package 时刷新一次包索引）",
+        "spectacle -b -n -f -o <tmpfile>（KDE Wayland 截图）",
+        "qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript|start|unloadScript（KDE Wayland：加载一次性 KWin 脚本读取/激活/移动窗口）",
+        "journalctl --user --since <time> -o cat -g <tag>（读取上述 KWin 脚本 print 的结果）",
+        "ydotool mousemove|click|key|type（KDE Wayland：经 ydotoold 的 uinput 虚拟设备注入输入）",
+        "busctl --user get-property|set-property org.kde.KWin /org/kde/KWin/InputDevice/<dev> org.kde.KWin.InputDevice（仅对 \"ydotoold virtual device\" 关闭指针加速）",
+        "qdbus6 org.kde.klipper /klipper getClipboardContents|setClipboardContents（KDE Wayland 输入非 ASCII 文本时借剪贴板粘贴，事后还原）"
       ],
       "readPaths": [
         "~/.config/dsh/linux-computer-use.json",
@@ -104,14 +110,17 @@
         "/proc/<pid>/environ（仅读取 D-Bus 会话总线地址）",
         "/proc/<pid>/cmdline（只读，仅用于判断浏览器实例是否带 --force-renderer-accessibility 与占用哪个 profile）",
         "/run/user/<uid>/at-spi/bus（无障碍总线 socket，只读）",
-        "/var/lib/dpkg/status（只读，查询系统包安装状态）"
+        "/var/lib/dpkg/status（只读，查询系统包安装状态）",
+        "$XDG_RUNTIME_DIR/.ydotool_socket（ydotoold socket，KDE Wayland 输入用）",
+        "/dev/uinput（仅检查是否可写，linux_check_env）"
       ],
       "writePaths": [
         "${TMPDIR:-/tmp}/dsh-linux-*.png（截图临时文件，读取后立即删除）",
         "~/.config/dsh/linux-computer-use.json（仅当插件详情页保存配置或 linux_check_env 之外的配置接口写入）",
         "~/.local/state/dsh/linux-desktop-use-install.log（依赖安装审计日志，只追加）",
         "~/.local/state/dsh-linux-desktop-use/browser-profile/**（浏览器专用实例的独立 profile 目录）",
-        "~/.local/state/dsh-linux-desktop-use/browser.json（记录浏览器实例 pid 与 profile，写入后由后续 browser 工具读取）"
+        "~/.local/state/dsh-linux-desktop-use/browser.json（记录浏览器实例 pid 与 profile，写入后由后续 browser 工具读取）",
+        "${TMPDIR:-/tmp}/dshkw<uuid>.js（KDE Wayland 一次性 KWin 脚本，加载后立即删除）"
       ],
       "externalServices": [],
       "failureBoundaries": [
@@ -138,7 +147,18 @@
         "AT-SPI 依赖缺失或无障碍总线不可用时，5 个 linux_browser_* 报可读错误（含安装命令），其余工具完全不受影响",
         "浏览器没有带 --force-renderer-accessibility 时无障碍树里只有空壳窗口，此时 linux_browser_state 读不到网页内容并如实报告",
         "linux_browser_launch 使用的 profile 目录已有实例在跑时复用该实例（reused=true），不会重复启动同一 profile",
-        "浏览器工具找不到目标实例时直接报错并列出当前在线的实例，不做模糊猜测"
+        "浏览器工具找不到目标实例时直接报错并列出当前在线的实例，不做模糊猜测",
+        "KDE Wayland 会话（XDG_SESSION_TYPE=wayland 且桌面为 KDE）自动改走 spectacle / KWin 脚本 / ydotool；设 DSH_LINUX_FORCE_X11=1 可强制走 X11 路径",
+        "KDE Wayland 下 ydotoold 未运行或 /dev/uinput 不可写时，鼠标键盘工具报可读错误，linux_check_env 以 error 级别上报",
+        "KDE Wayland 下窗口截图会临时置顶（最小化的先还原）目标窗口，截完恢复其置顶/最小化状态与原焦点窗口",
+        "KDE Wayland 下输入非 ASCII 文本借 Klipper 剪贴板 + ctrl+v，完成后还原原剪贴板内容；终端类窗口（粘贴键为 ctrl+shift+v）不适用",
+        "截图默认缩放到 screenshotMaxWidth（默认 1600）；动作工具省略 space 时按最近截图的图上像素换算，显式 space=\"screen\" 仍为屏幕绝对像素",
+        "autoScreenshot 开启时写操作完成后自动截图并刷新观察；自动截图失败不影响动作结果，只在结果里提示需手动截图",
+        "yieldToUser 开启时：用户持续移动鼠标超过 10 秒则放弃本次鼠标动作；截图后焦点窗口变化则拒绝 linux_type / linux_key 并作废观察",
+        "restorePointer 开启时点击 / 拖拽 / 滚动后把光标移回原位；动作期间用户移动过鼠标则不移回",
+        "linux_app_action 与其他写工具一样需要新鲜观察快照并走审批；只执行 AT-SPI 动作，不移动鼠标、不发送按键；控件只有焦点类动作时报错并给出坐标，不会静默成功",
+        "linux_set_value / linux_app_action 匹配到多个同名应用进程时直接报错列出候选（pid + 窗口标题），不猜测目标",
+        "KDE Wayland 下 AT-SPI 坐标换算依赖 KWin 脚本读取窗口几何；换算失败时保留应用原始坐标（窗口内逻辑坐标）"
       ],
       "lifecycleEvidence": [
         "cordis_inspect_query(host, Tool, listTools) 可见 24 个 linux_* 工具",
@@ -166,7 +186,10 @@
     "linux",
     "computer-use",
     "x11",
-    "xdotool"
+    "xdotool",
+    "wayland",
+    "kde",
+    "ydotool"
   ],
   "license": "MIT",
   "author": "sorchk"

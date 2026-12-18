@@ -315,9 +315,12 @@ def handle_set_value(Atspi, request):
         return {"ok": False, "error": "value 必须是字符串"}
 
     app_name = str(request.get("app") or "")
+    pid = request.get("pid")
+    pid = int(pid) if isinstance(pid, int) else 0
     path = str(request.get("path") or "")
 
-    app = find_application(Atspi, app_name)
+    # 同名应用可能有多个进程（例如两个 Kate）：有 pid 时以 pid 为准。
+    app = resolve_application(Atspi, "" if pid else app_name, pid)
     if app is None:
         return {
             "ok": False,
@@ -372,9 +375,11 @@ def handle_find(Atspi, request):
             continue
         app_title = str(safe_call(app.get_name, "") or "")
         app_pid = int(safe_call(app.get_process_id, 0) or 0)
-        stack = [(app, "", 0)]
+        stack = [(app, "", 0, "")]
         while stack and len(matches) < limit:
-            node, path, depth = stack.pop()
+            node, path, depth, frame = stack.pop()
+            if depth == 1:
+                frame = str(safe_call(node.get_name, "") or "")
             if depth > 0:
                 node_role = str(safe_call(node.get_role_name, "") or "")
                 node_name = str(safe_call(node.get_name, "") or "")
@@ -386,6 +391,7 @@ def handle_find(Atspi, request):
                             "app": app_title,
                             "pid": app_pid,
                             "path": path,
+                            "frame": frame,
                             "role": node_role,
                             "name": node_name,
                             "description": str(safe_call(node.get_description, "") or ""),
@@ -405,7 +411,7 @@ def handle_find(Atspi, request):
                 if child is None:
                     continue
                 child_path = str(index) if path == "" else "%s.%d" % (path, index)
-                children.append((child, child_path, depth + 1))
+                children.append((child, child_path, depth + 1, frame))
             # 反向入栈，保证弹出顺序与从左到右的遍历顺序一致。
             for item in reversed(children):
                 stack.append(item)
@@ -494,11 +500,20 @@ def handle_action(Atspi, request):
             if name.lower() in ("click", "press", "jump", "doDefault".lower()):
                 index = position
                 break
-        if index < 0 and count > 0:
-            index = 0
+        if index < 0:
+            # 只有 SetFocus / grabFocus 之类的动作不算「点击」（例如 QtWebEngine 网页按钮），
+            # 否则会误报成功；让调用方改用坐标点击。
+            for position, name in enumerate(names):
+                if "focus" not in name.lower():
+                    index = position
+                    break
 
     if index < 0:
-        return {"ok": False, "error": "该控件没有可执行的动作"}
+        return {
+            "ok": False,
+            "error": "该控件没有可执行的点击类动作（可用动作：%s），需要改用坐标点击"
+            % (", ".join(names) if names else "无"),
+        }
 
     performed = safe_call(lambda: interface.do_action(index), False)
     return {

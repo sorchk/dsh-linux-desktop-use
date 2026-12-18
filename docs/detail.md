@@ -1,6 +1,6 @@
 # dsh-linux-desktop-use
 
-用 DeepSeek Harness（DSH）直接操控**本机 Linux 桌面**的插件。适用于**原生 X11 + XTEST 会话**（XFCE / GNOME / KDE 等任意 X11 桌面）；原生 Wayland 会话不适用。
+用 DeepSeek Harness（DSH）直接操控**本机 Linux 桌面**的插件。适用于**原生 X11 + XTEST 会话**（XFCE / GNOME / KDE 等任意 X11 桌面）；原生 Wayland 会话中仅支持 **KDE Plasma Wayland**（截图 spectacle、窗口 KWin 脚本、输入 ydotool，详见 README）。
 
 > [!WARNING]
 > **风险提示：AI Agent 拥有真实鼠标与键盘控制权**，一次误判就可能误删文件、覆盖文档、泄露凭据或误支付。

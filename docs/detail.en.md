@@ -1,7 +1,7 @@
 # dsh-linux-desktop-use
 
 A plugin that lets DeepSeek Harness (DSH) drive the **local Linux desktop**. Works on **native X11 sessions with
-XTEST** (XFCE / GNOME / KDE and any other X11 desktop); native Wayland sessions are not supported.
+XTEST** (XFCE / GNOME / KDE and any other X11 desktop); among native Wayland sessions only **KDE Plasma Wayland** is supported (spectacle screenshots, KWin scripting for windows, ydotool input; see README).
 
 > [!WARNING]
 > **Risk:** an AI agent holds real mouse and keyboard control — one misjudgement can delete files, overwrite

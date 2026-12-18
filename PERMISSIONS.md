@@ -69,7 +69,7 @@
 * 只读（不触发审批、不改桌面）：`linux_screenshot`、`linux_windows`、`linux_desktop_status`、`linux_check_env`、
   `linux_apps`、`linux_displays`、`linux_verify_state`、`linux_app_state`、`linux_browser_state`。
 * 写（触发门禁 + 审批）：`linux_click`、`linux_drag`、`linux_type`、`linux_key`、`linux_scroll`、`linux_activate_window`、
-  `linux_launch_app`、`linux_activate_app`、`linux_set_window_frame`、`linux_set_value`、
+  `linux_launch_app`、`linux_activate_app`、`linux_set_window_frame`、`linux_set_value`、`linux_app_action`、
   `linux_browser_launch`、`linux_browser_click`、`linux_browser_type`、`linux_browser_navigate`。
 * 浏览器工具的观察门禁由**无障碍树**满足（读树即是一次对目标页面的新鲜观察），
   不需要额外的 `linux_screenshot`；作用域白名单与风险判定改用**浏览器窗口标题**。
@@ -181,3 +181,18 @@ sudo apt-get install -y at-spi2-core libatk-adaptor python3-gi gir1.2-atspi-2.0
 
 > **数据最小化**：控件文本默认截断（`MAX_TEXT_LENGTH = 400`），单节点子节点数上限 200，
 > 避免把整屏文本一次性灌进模型上下文。
+
+## 8. KDE Plasma Wayland 会话的额外权限
+
+仅当 `XDG_SESSION_TYPE=wayland` 且桌面为 KDE 时启用（`DSH_LINUX_FORCE_X11=1` 可关闭）；X11 会话下以下内容均不发生。
+
+| 能力 | 调用 | 说明 |
+|---|---|---|
+| 截图 | `spectacle -b -n -f -o <tmp>` | 临时文件读取后立即删除 |
+| 窗口读写 | `qdbus6 org.kde.KWin /Scripting …loadScript/start/unloadScript` | 一次性脚本写入 `${TMPDIR}/dshkw<uuid>.js`，执行后卸载并删除；脚本只读取/设置窗口属性（几何、激活、最小化、keepAbove） |
+| 读脚本输出 | `journalctl --user -g <tag>` | 只按本次随机 tag 过滤，不读取其他日志内容 |
+| 输入注入 | `ydotool`（经 `$XDG_RUNTIME_DIR/.ydotool_socket`） | 需要 ydotoold 运行且当前用户可写 `/dev/uinput`；插件不负责授予该权限 |
+| 指针加速 | `busctl --user set-property … org.kde.KWin.InputDevice` | 只修改名为 `ydotoold virtual device` 的虚拟设备，不动真实鼠标 |
+| 剪贴板 | `qdbus6 org.kde.klipper /klipper get/setClipboardContents` | 仅在输入非 ASCII 文本时使用，粘贴后还原原内容 |
+
+> **注意**：让当前用户可写 `/dev/uinput` 后，该登录会话内的任何进程都能注入键鼠事件；只在受信任环境中这样配置。

@@ -12,7 +12,8 @@
 > [「使用风险与沙盒建议」](#️-使用风险与沙盒建议)。
 
 适用于**原生 X11 + XTEST 会话**（XFCE / GNOME / KDE 等任意 X11 桌面；本机实测为 KasmVNC 下的 Xvnc `:1`）。
-Wayland 原生会话不适用（根窗口不合成、XTEST 无法注入原生 Wayland 窗口）。
+其他 Wayland 原生会话不适用（根窗口不合成、XTEST 无法注入原生 Wayland 窗口）；**KDE Plasma Wayland**
+会话例外，见下文[「KDE Plasma Wayland 支持」](#kde-plasma-wayland-支持)。
 
 > 插件详情页展示的是精简版说明（`docs/detail.md` / `docs/detail.en.md`），以免长文档把下方的
 > 依赖体检与配置面板挤到屏幕外；完整说明以本 README 为准。
@@ -53,6 +54,7 @@ Wayland 原生会话不适用（根窗口不合成、XTEST 无法注入原生 Wa
 | `linux_verify_state` | 断言窗口标题、焦点窗口、窗口数量，并判断画面是否变化 | 只读 |
 | `linux_app_state` | 读取运行中 GUI 应用的无障碍树（控件角色、名称、坐标、文本） | 只读 |
 | `linux_set_value` | 直接给某个可编辑控件写入文本（不走逐键模拟） | 写 |
+| `linux_app_action` | 按名称对控件执行 AT-SPI 动作（按钮 / 菜单 / 复选框），不动鼠标、不抢焦点，窗口被遮挡也能用 | 写 |
 | `linux_browser_launch` | 启动浏览器专用实例（带 `--force-renderer-accessibility`，独立 profile） | 写 |
 | `linux_browser_state` | 读出当前网页的标题、地址、链接、按钮、输入框与正文 | 只读 |
 | `linux_browser_click` | 按角色 / 名称点击网页控件（优先 AT-SPI 动作，回退坐标点击） | 写 |
@@ -113,7 +115,8 @@ AT-SPI 走的是系统无障碍总线，读到的是**用户真正能看到的�
 | 工具 | 输入 | 输出要点 | 备注 |
 | --- | --- | --- | --- |
 | `linux_app_state` | `app?`、`role?`、`name_contains?`、`max_depth?`、`summary?`、`limit?` | `apps`（应用名 + pid + 控件节点）、`nodes`、`counts`、`roles` | 每个节点带 `role`、`name`、`states`、`box`（屏幕绝对坐标）、`text`（文本直读）、`editable`、`actions`；`summary=true` 只按应用与角色报数量 |
-| `linux_set_value` | `value`（必填）、`app?`、`role?`、`name_contains?` | `before`、`after`、`changed` | 写操作：走观察门禁 + 作用域白名单 + 分级审批，写后作废观察快照 |
+| `linux_set_value` | `value`（必填）、`app?`、`role?`、`name_contains?`、`pid?`、`window_title?` | `before`、`after`、`changed` | 写操作：走观察门禁 + 作用域白名单 + 分级审批，写后作废观察快照；同名应用有多个进程时必须用 `pid` / `window_title` 指定 |
+| `linux_app_action` | `app`、`name_contains`（必填）、`role?`、`index?`、`action?`、`pid?`、`window_title?` | `action`、`performed`、`available`、`box` | 写操作，门禁同上；控件只有焦点类动作时报错并给出 `linux_click` 坐标 |
 
 两条顺带解决的能力：
 
@@ -134,6 +137,43 @@ sudo apt-get install -y at-spi2-core libatk-adaptor python3-gi gir1.2-atspi-2.0
 > `linux_check_env` 体检报告新增 `a11y` 段，逐项列出 `python3` / `gi` / 无障碍总线是否就绪；
 > 缺失时记一条 info 级提示，不会让体检判失败。`browser` 段则列出总线上每个浏览器实例
 > 及其是否带 `--force-renderer-accessibility`（v1.10.0 起）。
+
+## KDE Plasma Wayland 支持
+
+在 KDE Plasma Wayland 会话里（`XDG_SESSION_TYPE=wayland` 且 `XDG_CURRENT_DESKTOP` 含 KDE），
+xdotool / wmctrl 只看得到 XWayland 窗口、ffmpeg x11grab 只能拍到黑图，因此插件自动切换后端：
+
+| 能力 | X11 会话 | KDE Plasma Wayland |
+|---|---|---|
+| 截图 | scrot / ffmpeg x11grab | `spectacle -b -n -f -o`，区域用 ffmpeg 裁剪 |
+| 窗口列举 / 激活 / 几何 / 移动缩放 | wmctrl / xdotool | 经 D-Bus 加载一次性 KWin 脚本（`org.kde.KWin /Scripting`），结果从 `journalctl --user` 读回 |
+| 鼠标 / 键盘 / 滚动 | xdotool（XTEST） | ydotool（ydotoold 的 uinput 虚拟设备） |
+| 非 ASCII 文本 | xdotool 临时重映射键位 | Klipper 剪贴板 + ctrl+v，完成后还原原剪贴板 |
+
+要点：
+
+- **坐标统一为物理像素**（KWin 逻辑坐标 × 缩放），与截图、xrandr 一致；窗口 id 为 KWin 的 `{uuid}`。
+- **鼠标闭环定位**：ydotool 只能发相对位移，每次移动前把 `ydotoold virtual device`（只此设备）在 KWin 里设为
+  flat、加速 0，再「发位移 → 从 KWin 读回光标 → 修正」，实测误差 ±1 px。
+- **窗口截图不被遮挡**：临时 keepAbove（最小化的先还原），截完恢复其状态与原焦点窗口。
+- **KWin 脚本不按 id 运行**：KWin 用「当前脚本数」作为新脚本 id，并发卸载/加载会撞上仍在用的 id，
+  导致某个脚本永不执行；这里改调 `Scripting.start()`（只运行尚未启动的脚本）。
+- 设 `DSH_LINUX_FORCE_X11=1` 可强制走 X11 路径。
+- `linux_check_env` 在该会话下按 Wayland 依赖清单检查，并实测 KWin 脚本、ydotoold、`/dev/uinput`、Klipper。
+
+一次性准备（需要 root）：
+
+```bash
+sudo apt-get install -y ydotool kde-spectacle qdbus-qt6
+# 让当前登录用户可写 /dev/uinput（uaccess，无需重新登录）
+echo 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"' \
+  | sudo tee /etc/udev/rules.d/60-uinput-uaccess.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=uinput --action=change
+systemctl --user enable --now ydotool.service   # Debian/Ubuntu 的 ydotool 包自带该用户服务
+```
+
+> 已知限制：终端类窗口的粘贴键是 ctrl+shift+v，非 ASCII 文本在其中无法输入；ASCII 不受影响。
+> 实测环境：Ubuntu 26.04 / KDE Plasma 6（KWin 6，spectacle 6.6）/ ydotool 1.0.4，缩放 1.7。
 
 ## 插件详情页：检查依赖 + 配置项
 
@@ -314,9 +354,14 @@ curl -sS -X POST http://127.0.0.1:3080/dsh-market/note \
 | `ttlMs` | 毫秒，默认 30000 | 观察快照有效期 |
 | `allowedWindows` | 标题子串数组 | 允许写入的窗口白名单（空=不限制） |
 | `timeoutMs` | 毫秒，默认 20000 | 单条外部命令超时 |
+| `screenshotMaxWidth` | 像素，默认 1600；0=原图 | 截图默认缩放宽度。缩放后动作工具默认按图上像素给坐标（`space` 省略即 `local`），插件自动换算 |
+| `autoScreenshot` | 布尔，默认 `true` | 写操作完成后自动附带一张截图并刷新观察，模型可直接执行下一步，省一次 `linux_screenshot` 往返 |
+| `yieldToUser` | 布尔，默认 `true` | 给用户让路：用户正在动鼠标时等其停下（最多 10 秒，否则放弃本步）；截图后焦点被切走则拒绝键盘输入 |
+| `restorePointer` | 布尔，默认 `true` | 点击 / 拖拽 / 滚动后把光标放回用户原来的位置（期间用户动过鼠标则不碰） |
 
 环境变量优先级更高：`DSH_LINUX_DISPLAY`、`DSH_LINUX_XAUTHORITY`、`DSH_LINUX_APPROVAL_MODE`、
-`DSH_LINUX_TTL_MS`、`DSH_LINUX_ALLOWED_WINDOWS`、`DSH_LINUX_TIMEOUT_MS`、`DSH_LINUX_CONFIG`。
+`DSH_LINUX_TTL_MS`、`DSH_LINUX_ALLOWED_WINDOWS`、`DSH_LINUX_TIMEOUT_MS`、`DSH_LINUX_SCREENSHOT_MAX_WIDTH`、
+`DSH_LINUX_AUTO_SCREENSHOT`、`DSH_LINUX_YIELD_TO_USER`、`DSH_LINUX_RESTORE_POINTER`、`DSH_LINUX_CONFIG`。
 旧字段 `requireApproval` 仍兼容：`true` 等价 `all`，`false` 等价 `off`。
 
 ## 安装与验证
